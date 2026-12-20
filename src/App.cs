@@ -36,7 +36,7 @@ namespace ConnWatch
 {
     public static class Program
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.1.1";
         public static Mutex Instance;
         public static string[] Args = new string[0];
 
@@ -194,6 +194,8 @@ namespace ConnWatch
                     F<Grid>("Root").Background = Pal.B("#990A0D13");
                 }
             };
+            foreach (var cap in new[] { "BtnMin", "BtnMax", "BtnClose" })
+                F<Button>(cap).Content = Geometry.Parse((string)F<Button>(cap).Content);
             F<Button>("BtnMin").Click += (s, e) => win.WindowState = WindowState.Minimized;
             F<Button>("BtnMax").Click += (s, e) => win.WindowState = win.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             F<Button>("BtnClose").Click += (s, e) => win.Close();
@@ -201,7 +203,7 @@ namespace ConnWatch
             {
                 bool max = win.WindowState == WindowState.Maximized;
                 F<Grid>("Root").Margin = max ? new Thickness(7) : new Thickness(0);
-                F<Button>("BtnMax").Content = max ? "\uE923" : "\uE922";
+                F<Button>("BtnMax").Content = Geometry.Parse(max ? "M2.5,2.5 V0.5 H9.5 V7.5 H7.5 M0.5,2.5 H7.5 V9.5 H0.5 Z" : "M0.5,0.5 H9.5 V9.5 H0.5 Z");
             };
             win.Closing += (s, e) =>
             {
@@ -593,7 +595,14 @@ namespace ConnWatch
             foreach (var c in conns.Where(c => c.Level == 3 && c.Kind == "OUT" && c.Path != null && !c.Allowed && !c.Blocked).ToList())
             {
                 if (sessionAllowed.Contains(c.Path) || !prompted.Add(c.Path)) continue;
-                if (Engine.IsAdmin)
+                bool windowsTool = c.Path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase);
+                if (Engine.IsAdmin && windowsTool)
+                {
+                    // Never firewall a whole Windows tool (e.g. every PowerShell on the PC) without asking:
+                    // only cut this one process's connections while the user decides.
+                    holdState[c.Path] = Native.KillConnections(c.Pid) > 0 ? "held" : "noadmin";
+                }
+                else if (Engine.IsAdmin)
                 {
                     holdState[c.Path] = "holding";
                     var path = c.Path;

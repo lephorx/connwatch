@@ -5,7 +5,7 @@
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="#E8EDF5"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
   <WindowChrome.WindowChrome>
-    <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="-1" CornerRadius="8" UseAeroCaptionButtons="False"/>
+    <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="-1" CornerRadius="8" UseAeroCaptionButtons="True"/>
   </WindowChrome.WindowChrome>
 
 
@@ -80,7 +80,7 @@
           <CheckBox x:Name="MonitorToggle" Style="{StaticResource Toggle}" IsChecked="True">
             <StackPanel>
               <TextBlock Text="Live monitoring" FontWeight="SemiBold"/>
-              <TextBlock x:Name="MonitorSub" Text="Startingâ€¦" FontSize="11.5" Foreground="{StaticResource FaintBrush}" Margin="0,2,0,0"/>
+              <TextBlock x:Name="MonitorSub" Text="Starting…" FontSize="11.5" Foreground="{StaticResource FaintBrush}" Margin="0,2,0,0"/>
             </StackPanel>
           </CheckBox>
         </Border>
@@ -93,10 +93,10 @@
 
       <!-- title bar -->
       <DockPanel Margin="0,0,8,0">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,8,0,0">
-          <Button x:Name="BtnMin" Style="{StaticResource Cap}" Content="&#xE921;"/>
-          <Button x:Name="BtnMax" Style="{StaticResource Cap}" Content="&#xE922;"/>
-          <Button x:Name="BtnClose" Style="{StaticResource CapClose}" Content="&#xE8BB;"/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed">
+          <Button x:Name="BtnMin" Style="{StaticResource Cap}" Content="M0,5.5 H10"/>
+          <Button x:Name="BtnMax" Style="{StaticResource Cap}" Content="M0.5,0.5 H9.5 V9.5 H0.5 Z"/>
+          <Button x:Name="BtnClose" Style="{StaticResource CapClose}" Content="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"/>
         </StackPanel>
         <Border x:Name="StatusChip" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="14" Padding="12,5" Background="#1F34D399" Margin="8,4,0,0">
           <StackPanel Orientation="Horizontal">
@@ -162,7 +162,7 @@
                     </Border>
                   </Grid>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="26,0,20,0">
-                    <TextBlock x:Name="HeroTitle" Text="Starting upâ€¦" FontFamily="{StaticResource Display}" FontSize="26" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="HeroTitle" Text="Starting up…" FontFamily="{StaticResource Display}" FontSize="26" FontWeight="SemiBold"/>
                     <TextBlock x:Name="HeroSub" Text="Running the first scan of your network connections." Style="{StaticResource Sub}" FontSize="14" Margin="0,6,0,0"/>
                   </StackPanel>
                   <Button x:Name="BtnHero" Grid.Column="2" Style="{StaticResource BtnPrimary}" VerticalAlignment="Center" Visibility="Collapsed" Padding="18,10">
@@ -176,28 +176,28 @@
                 <Border Style="{StaticResource Card}" Margin="6">
                   <StackPanel>
                     <Border Width="34" Height="34" CornerRadius="9" Background="#247C9BFF" HorizontalAlignment="Left"><TextBlock Text="&#xE774;" Style="{StaticResource Glyph}" Foreground="#A9BDFF" FontSize="15"/></Border>
-                    <TextBlock x:Name="StatConns" Text="â€“" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                    <TextBlock x:Name="StatConns" Text="–" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
                     <TextBlock Text="Active connections" Style="{StaticResource Sub}"/>
                   </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}" Margin="6">
                   <StackPanel>
                     <Border Width="34" Height="34" CornerRadius="9" Background="#243DD6C6" HorizontalAlignment="Left"><TextBlock Text="&#xE71D;" Style="{StaticResource Glyph}" Foreground="#6FE6DA" FontSize="15"/></Border>
-                    <TextBlock x:Name="StatApps" Text="â€“" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                    <TextBlock x:Name="StatApps" Text="–" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
                     <TextBlock Text="Apps online" Style="{StaticResource Sub}"/>
                   </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}" Margin="6">
                   <StackPanel>
                     <Border Width="34" Height="34" CornerRadius="9" Background="#29FF5C6C" HorizontalAlignment="Left"><TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" Foreground="#FF8692" FontSize="15"/></Border>
-                    <TextBlock x:Name="StatFlagged" Text="â€“" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                    <TextBlock x:Name="StatFlagged" Text="–" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
                     <TextBlock x:Name="StatFlaggedSub" Text="Suspicious" Style="{StaticResource Sub}"/>
                   </StackPanel>
                 </Border>
                 <Border Style="{StaticResource Card}" Margin="6">
                   <StackPanel>
                     <Border Width="34" Height="34" CornerRadius="9" Background="#26FFB547" HorizontalAlignment="Left"><TextBlock Text="&#xE945;" Style="{StaticResource Glyph}" Foreground="#FFC061" FontSize="15"/></Border>
-                    <TextBlock x:Name="StatStartup" Text="â€“" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                    <TextBlock x:Name="StatStartup" Text="–" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="SemiBold" Margin="0,14,0,0"/>
                     <TextBlock x:Name="StatStartupSub" Text="Startup changes" Style="{StaticResource Sub}"/>
                   </StackPanel>
                 </Border>
@@ -305,7 +305,7 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="DetailCol" Width="0"/></Grid.ColumnDefinitions>
             <DockPanel Grid.ColumnSpan="2">
-              <TextBox x:Name="SearchBox" DockPanel.Dock="Right" Style="{StaticResource Search}" Width="300" Tag="Search apps, hosts, IPs, portsâ€¦" VerticalAlignment="Top" Margin="0,4,12,0"/>
+              <TextBox x:Name="SearchBox" DockPanel.Dock="Right" Style="{StaticResource Search}" Width="300" Tag="Search apps, hosts, IPs, ports…" VerticalAlignment="Top" Margin="0,4,12,0"/>
               <StackPanel>
                 <TextBlock Text="Connections" Style="{StaticResource H1}"/>
                 <TextBlock x:Name="ConnSub" Text="Every program on this PC that is talking to the internet, live." Style="{StaticResource Sub}" Margin="0,4,0,0"/>
@@ -470,11 +470,11 @@
               </Button>
               <StackPanel>
                 <TextBlock Text="Startup items" Style="{StaticResource H1}"/>
-                <TextBlock x:Name="StartupSub" Text="Loading autostart locationsâ€¦" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
+                <TextBlock x:Name="StartupSub" Text="Loading autostart locations…" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
               </StackPanel>
             </DockPanel>
             <DockPanel Grid.Row="1" Margin="0,18,12,14">
-              <TextBox x:Name="StartupSearch" DockPanel.Dock="Left" Style="{StaticResource Search}" Width="300" Tag="Search startup entriesâ€¦"/>
+              <TextBox x:Name="StartupSearch" DockPanel.Dock="Left" Style="{StaticResource Search}" Width="300" Tag="Search startup entries…"/>
               <CheckBox x:Name="ShowSystemToggle" Style="{StaticResource Toggle}" HorizontalAlignment="Right">
                 <TextBlock Text="Show Windows services &amp; built-in tasks" Foreground="{StaticResource MutedBrush}"/>
               </CheckBox>
@@ -560,7 +560,7 @@
                   <TextBlock Text="Trusted programs" Style="{StaticResource H2}"/>
                   <TextBlock Text="Programs you marked as trusted never raise alerts." Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,12"/>
                   <ItemsControl x:Name="AllowList" ItemTemplate="{StaticResource PathItem}"/>
-                  <TextBlock x:Name="AllowEmpty" Text="None yet. Use â€œTrust appâ€ on a connection." Foreground="{StaticResource FaintBrush}" FontSize="12"/>
+                  <TextBlock x:Name="AllowEmpty" Text="None yet. Use “Trust app” on a connection." Foreground="{StaticResource FaintBrush}" FontSize="12"/>
                 </StackPanel>
               </Border>
 

@@ -176,7 +176,7 @@
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd" Background="Transparent" CornerRadius="6">
-              <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Icons}" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Path Data="{TemplateBinding Content}" Width="10" Height="10" Stretch="None" Stroke="{TemplateBinding Foreground}" StrokeThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -196,7 +196,7 @@
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Bd" Background="Transparent" CornerRadius="6">
-              <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Icons}" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Path Data="{TemplateBinding Content}" Width="10" Height="10" Stretch="None" Stroke="{TemplateBinding Foreground}" StrokeThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -470,7 +470,7 @@
             <StackPanel Grid.Column="1">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{Binding KindText}" Style="{StaticResource Label}" Foreground="{Binding Fg}"/>
-                <TextBlock Text="  Â·  " Style="{StaticResource Label}"/>
+                <TextBlock Text="  ·  " Style="{StaticResource Label}"/>
                 <TextBlock Text="{Binding TimeText}" Style="{StaticResource Label}"/>
               </StackPanel>
               <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,8"/>

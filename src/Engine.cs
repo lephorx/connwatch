@@ -65,7 +65,8 @@ namespace ConnWatch
 
     public static class Store
     {
-        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ConnWatch");
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetCommandLineArgs().Contains("--dev") ? "ConnWatch-dev" : "ConnWatch");
 
         static JavaScriptSerializer Json() { var j = new JavaScriptSerializer(); j.MaxJsonLength = int.MaxValue; return j; }
 
@@ -108,7 +109,7 @@ namespace ConnWatch
 
     // ------------------------------------------------------------------ scan results
     public class SigInfo { public string Status; public string Signer; }
-    public class ProcInfo { public int Pid; public string Name; public string Path; public string CmdLine; }
+    public class ProcInfo { public int Pid; public string Name; public string Path; public string CmdLine; public string LauncherName; public string LauncherPath; }
 
     public class Verdict
     {
@@ -190,6 +191,16 @@ namespace ConnWatch
             "regsvcs.exe","wmic.exe","hh.exe","forfiles.exe","cmstp.exe","odbcconf.exe","mavinject.exe","msxsl.exe",
             "ieexec.exe","presentationhost.exe","csc.exe","vbc.exe","jsc.exe","finger.exe","ftp.exe","tftp.exe",
             "nc.exe","nc64.exe","ncat.exe","netcat.exe","socat.exe","plink.exe" };
+
+        // Shell layers skipped when looking for who really started a script host.
+        static readonly HashSet<string> ShellLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "cmd.exe","powershell.exe","pwsh.exe","conhost.exe","openconsole.exe","bash.exe","sh.exe","wsl.exe","git-bash.exe" };
+
+        // Signed developer tools whose shells legitimately run scripts that talk to the internet.
+        static readonly HashSet<string> DevLaunchers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "claude.exe","T3 Code (Beta).exe","T3 Code.exe","Code.exe","Code - Insiders.exe","Cursor.exe","Windsurf.exe",
+            "WindowsTerminal.exe","devenv.exe","rider64.exe","idea64.exe","pycharm64.exe","webstorm64.exe","clion64.exe",
+            "goland64.exe","Zed.exe","GitHubDesktop.exe","Fork.exe","sublime_text.exe" };
 
         static readonly HashSet<string> SystemNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "svchost.exe","lsass.exe","csrss.exe","services.exe","smss.exe","winlogon.exe","wininit.exe","explorer.exe",
@@ -306,7 +317,7 @@ namespace ConnWatch
             var pids = new HashSet<int>(outs.Select(o => o.Pid).Concat(listens.Select(l => l.Pid)));
             RefreshProcs(pids);
 
-            var newPaths = pids.Select(p => procs[p].Path).Where(p => p != null && !sigs.ContainsKey(p))
+            var newPaths = pids.Select(p => procs[p].Path).Concat(pids.Select(p => procs[p].LauncherPath)).Where(p => p != null && !sigs.ContainsKey(p))
                                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (newPaths.Length > 0) RefreshSigs(newPaths);
 
@@ -423,9 +434,12 @@ namespace ConnWatch
                 !path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase))
                 v.Add(6, "Pretends to be a Windows process: the real " + name + " lives in C:\\Windows");
             if (Typosquats.Contains(name)) v.Add(6, "Name imitates a Windows system process");
-            if (LolBins.Contains(name) && kind != "LISTEN") v.Add(4, name + " is a Windows scripting tool talking to the internet");
+            bool devLaunched = LolBins.Contains(name) && LaunchedByTrustedTool(p);
+            if (devLaunched)
+                v.Reasons.Add("Started by " + p.LauncherName + " (signed developer tool), so its scripts are not counted");
+            else if (LolBins.Contains(name) && kind != "LISTEN") v.Add(4, name + " is a Windows scripting tool talking to the internet");
 
-            bool scriptHost = LolBins.Contains(name) || (sig != null && sig.Status != "Valid");
+            bool scriptHost = (LolBins.Contains(name) && !devLaunched) || (sig != null && sig.Status != "Valid");
             if (scriptHost && !string.IsNullOrEmpty(p.CmdLine) && SuspiciousCmd.IsMatch(p.CmdLine))
                 v.Add(4, "Suspicious command line (encoded, hidden or downloading code)");
 
@@ -456,6 +470,49 @@ namespace ConnWatch
                 }
             }
             return v;
+        }
+
+        bool LaunchedByTrustedTool(ProcInfo p)
+        {
+            if (string.IsNullOrEmpty(p.LauncherPath)) return false;
+            foreach (var a in Snap(Settings.AllowPaths))
+                if (Wildcard(p.LauncherPath, a)) return true;
+            if (!DevLaunchers.Contains(p.LauncherName ?? "")) return false;
+            SigInfo s;
+            return sigs.TryGetValue(p.LauncherPath, out s) && s.Status == "Valid";
+        }
+
+        static ManagementObject WmiProc(int pid, string fields)
+        {
+            using (var s = new ManagementObjectSearcher("SELECT " + fields + " FROM Win32_Process WHERE ProcessId=" + pid))
+                return s.Get().Cast<ManagementObject>().FirstOrDefault();
+        }
+
+        // Walks up the parent chain past shell layers to find the program that really started a script host.
+        // Each parent must be older than its child, so a recycled PID cannot pose as the launcher.
+        static void FindLauncher(ProcInfo pi)
+        {
+            try
+            {
+                var cur = WmiProc(pi.Pid, "ParentProcessId, CreationDate");
+                for (int depth = 0; depth < 6 && cur != null; depth++)
+                {
+                    int parent = Convert.ToInt32(cur["ParentProcessId"]);
+                    DateTime childStart = ManagementDateTimeConverter.ToDateTime((string)cur["CreationDate"]);
+                    if (parent <= 4) return;
+                    var par = WmiProc(parent, "Name, ExecutablePath, ParentProcessId, CreationDate");
+                    if (par == null || ManagementDateTimeConverter.ToDateTime((string)par["CreationDate"]) > childStart) return;
+                    string name = (string)par["Name"];
+                    if (!ShellLayers.Contains(name ?? ""))
+                    {
+                        pi.LauncherName = name;
+                        pi.LauncherPath = Native.GetProcessPath(parent) ?? par["ExecutablePath"] as string;
+                        return;
+                    }
+                    cur = par;
+                }
+            }
+            catch { }
         }
 
         void RefreshProcs(HashSet<int> pids)
@@ -495,6 +552,7 @@ namespace ConnWatch
             foreach (var pid in missing)
             {
                 var pi = procs[pid];
+                if (pi.Name != null && LolBins.Contains(pi.Name)) FindLauncher(pi);
                 if (pi.Name == null)
                 {
                     if (pid == 4) pi.Name = "System";

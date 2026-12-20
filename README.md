@@ -38,6 +38,10 @@ Every few seconds ConnWatch reads the Windows TCP table, which lists each connec
 
 A total of **5 or more** (adjustable in Settings) counts as suspicious: you get an alert and, with permission popups on, the app is paused until you decide. Scores of 3–4 are shown as *Review*. Programs you mark as trusted always score 0.
 
+**Who started it matters.** For script tools, ConnWatch follows the parent chain past shell layers (`cmd`, `powershell`, `conhost`, …) to the program that actually launched it. If that is a signed developer tool (Claude Code, VS Code, Cursor, Windows Terminal, Visual Studio, JetBrains IDEs, GitHub Desktop, …) or a program you trust, the two script-tool rules above are skipped. Your own terminals and coding agents don't raise alarms, but the same command started by Word, a browser, WMI or a dropped `.exe` still scores. Each parent must be older than its child, so a recycled process ID can't pose as a trusted launcher.
+
+When the flagged program is a Windows tool (anything in `C:\Windows`), ConnWatch never firewalls it as a whole while you decide, since that would cut off every PowerShell on the PC. It only drops the flagged process's connections.
+
 It also looks up hostnames from the Windows DNS cache (what the app itself asked for) and reverse DNS.
 
 ## Install

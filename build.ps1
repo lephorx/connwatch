@@ -17,7 +17,7 @@ $refs = @(
     "$fw\System.Web.Extensions.dll", "$fw\System.Core.dll", "$fw\System.dll", $sma
 ) | ForEach-Object { "/r:$_" }
 
-$cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', '/nowarn:1607',
+$cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', '/nowarn:1607', '/codepage:65001',
     "/out:$out\ConnWatch.exe",
     "/win32icon:$root\assets\icon.ico",
     "/win32manifest:$root\src\app.manifest",
