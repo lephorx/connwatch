@@ -1,0 +1,4 @@
+dist/
+cli/logs/
+*.old-*.exe
+*.tmp
