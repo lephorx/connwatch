@@ -30,6 +30,8 @@ namespace ConnWatch
         public bool ShowSystemStartup { get; set; }
         public List<string> AllowPaths { get; set; }
         public List<string> BlockedPaths { get; set; }
+        // "Always allow" rules: one program + one destination + one port, e.g. "C:\x\app.exe  →  api.github.com:443".
+        public List<string> AllowRules { get; set; }
         public bool AskBeforeAllow { get; set; }
         public bool AutoUpdate { get; set; }
 
@@ -37,7 +39,23 @@ namespace ConnWatch
         {
             Interval = 5; AlertScore = 5; Notify = true; MinimizeToTray = true; AskBeforeAllow = true; AutoUpdate = true;
             WatchPaths = new List<string> { @"C:\Games" };
-            AllowPaths = new List<string>(); BlockedPaths = new List<string>();
+            AllowPaths = new List<string>(); BlockedPaths = new List<string>(); AllowRules = new List<string>();
+        }
+
+        public const string RuleArrow = "  \u2192  ";
+
+        public static string MakeRule(string path, string target, int port) { return path + RuleArrow + target + ":" + port; }
+
+        public static bool ParseRule(string rule, out string path, out string target, out int port)
+        {
+            path = target = null; port = 0;
+            if (rule == null) return false;
+            int a = rule.IndexOf(RuleArrow, StringComparison.Ordinal);
+            int c = rule.LastIndexOf(':');
+            if (a <= 0 || c <= a) return false;
+            path = rule.Substring(0, a);
+            target = rule.Substring(a + RuleArrow.Length, c - a - RuleArrow.Length);
+            return int.TryParse(rule.Substring(c + 1), out port) && target.Length > 0;
         }
 
         public void Normalize()
@@ -45,6 +63,7 @@ namespace ConnWatch
             if (WatchPaths == null) WatchPaths = new List<string>();
             if (AllowPaths == null) AllowPaths = new List<string>();
             if (BlockedPaths == null) BlockedPaths = new List<string>();
+            if (AllowRules == null) AllowRules = new List<string>();
             if (Interval < 2) Interval = 2;
             if (AlertScore < 2) AlertScore = 5;
         }
@@ -125,6 +144,7 @@ namespace ConnWatch
     public class ConnSnap
     {
         public string Key, Kind, Ip, State, Host;
+        public string RuleTarget;   // what an "Always allow" rule for this connection would match: hostname, *.domain or IP
         public int Pid, Port, Count;
         public ProcInfo Proc;
         public Verdict V;
@@ -240,6 +260,7 @@ namespace ConnWatch
         readonly Dictionary<string, SigInfo> sigs = new Dictionary<string, SigInfo>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> dns = new Dictionary<string, string>();
+        readonly HashSet<string> dnsTried = new HashSet<string>();
         readonly ConcurrentDictionary<string, string> rdns = new ConcurrentDictionary<string, string>();
         readonly Dictionary<string, List<DateTime>> beacon = new Dictionary<string, List<DateTime>>();
         readonly HashSet<string> beaconPorts = new HashSet<string>();
@@ -304,6 +325,7 @@ namespace ConnWatch
             var now = DateTime.Now;
             scanNo++;
             if (scanNo % 2 == 1) RefreshDns();
+            if (dnsTried.Count > 5000) dnsTried.Clear();
 
             var outs = new List<TcpEntry>();
             var listens = new List<TcpEntry>();
@@ -313,6 +335,9 @@ namespace ConnWatch
                 if ((e.State == Native.Established || e.State == Native.SynSent) && !Native.IsLocal(e.RemoteIp)) outs.Add(e);
                 else if (e.State == Native.Listen && e.Pid > 4 && (e.LocalIp == "0.0.0.0" || e.LocalIp == "::")) listens.Add(e);
             }
+
+            // A brand-new server IP needs its hostname now, or an "Always allow" rule for that host would miss it.
+            if (scanNo % 2 == 0 && outs.Any(o => !dns.ContainsKey(o.RemoteIp) && dnsTried.Add(o.RemoteIp))) RefreshDns();
 
             var pids = new HashSet<int>(outs.Select(o => o.Pid).Concat(listens.Select(l => l.Pid)));
             RefreshProcs(pids);
@@ -358,8 +383,8 @@ namespace ConnWatch
             foreach (var g in groups.Values)
             {
                 int s; syn.TryGetValue(g.Pid, out s);
-                g.V = Evaluate(g.Proc, g.Kind, g.Ip, g.Port, s);
-                if (g.Kind == "OUT") g.Host = HostFor(g.Ip);
+                if (g.Kind == "OUT") { g.Host = HostFor(g.Ip); g.RuleTarget = RuleTargetFor(g.Ip); }
+                g.V = Evaluate(g.Proc, g.Kind, g.Ip, g.Port, s, g.RuleTarget);   // looked-up name only, never reverse DNS (spoofable)
 
                 if (seen.Add(g.Key))
                     Store.Append("connections.csv", string.Join(",", new[] {
@@ -398,7 +423,7 @@ namespace ConnWatch
             return s.IndexOfAny(new[] { ',', '"', '\n' }) >= 0 ? "\"" + s.Replace("\"", "\"\"").Replace("\n", " ") + "\"" : s;
         }
 
-        Verdict Evaluate(ProcInfo p, string kind, string ip, int port, int synCount)
+        Verdict Evaluate(ProcInfo p, string kind, string ip, int port, int synCount, string host)
         {
             var v = new Verdict();
             string name = p.Name ?? "?";
@@ -409,6 +434,20 @@ namespace ConnWatch
             if (path != null)
                 foreach (var b in Snap(Settings.BlockedPaths))
                     if (string.Equals(b, path, StringComparison.OrdinalIgnoreCase)) v.Blocked = true;
+
+            if (kind == "OUT" && path != null)
+                foreach (var r in Snap(Settings.AllowRules))
+                {
+                    string rp, rt; int rport;
+                    if (!Settings.ParseRule(r, out rp, out rt, out rport)) continue;
+                    if (rport != port || !string.Equals(rp, path, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (TargetMatches(rt, ip, host))
+                    {
+                        v.Allowed = true;
+                        v.Reasons.Add("You always allow " + name + " to reach " + rt + " on port " + port);
+                        return v;
+                    }
+                }
 
             foreach (var a in Snap(Settings.AllowPaths))
                 if (Wildcard(path, a)) { v.Allowed = true; v.Reasons.Add("You marked this program as trusted"); return v; }
@@ -576,6 +615,24 @@ namespace ConnWatch
         {
             try { foreach (var o in ps.Invoke(p => p.AddCommand("Get-CwDns"))) dns[PsHost.Str(o, "D")] = PsHost.Str(o, "N"); }
             catch { }
+        }
+
+        static bool TargetMatches(string target, string ip, string host)
+        {
+            if (string.Equals(target, ip, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.IsNullOrEmpty(host)) return false;
+            if (string.Equals(target, host, StringComparison.OrdinalIgnoreCase)) return true;
+            return target.StartsWith("*.") && host.EndsWith(target.Substring(1), StringComparison.OrdinalIgnoreCase);
+        }
+
+        // What an "Always allow" rule matches: the exact hostname the app looked up (from the DNS cache),
+        // otherwise the exact IP. Reverse-DNS names are never used: they name the hosting provider
+        // (e.g. *.amazonaws.com), and allowing those would let the app reach anyone on that provider.
+        string RuleTargetFor(string ip)
+        {
+            string h;
+            if (dns.TryGetValue(ip, out h) && !string.IsNullOrEmpty(h)) return h.TrimEnd('.');
+            return ip;
         }
 
         string HostFor(string ip)

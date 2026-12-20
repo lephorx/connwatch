@@ -81,6 +81,7 @@ namespace ConnWatch
         public int Level { get; private set; }
         public List<string> Reasons { get; private set; }
         public string Host { get; private set; }
+        public string RuleTarget { get; private set; }
         public string CmdLine { get; private set; }
         public string SigStatus { get; private set; }
         public string Signer { get; private set; }
@@ -105,6 +106,7 @@ namespace ConnWatch
             Process = s.Proc.Name; Pid = s.Pid; Ip = s.Ip; Port = s.Port; Kind = s.Kind; State = s.State; Count = s.Count;
             if (Path != s.Proc.Path) { Path = s.Proc.Path; Icon = IconCache.Get(Path); }
             if (s.Host != null) Host = s.Host;
+            if (s.RuleTarget != null) RuleTarget = s.RuleTarget;
             CmdLine = s.Proc.CmdLine;
             Score = s.V.Score; Reasons = s.V.Reasons; Watched = s.V.Watched; Allowed = s.V.Allowed; Blocked = s.V.Blocked;
             SigStatus = s.V.Sig != null ? s.V.Sig.Status : null;
@@ -119,6 +121,8 @@ namespace ConnWatch
         public string ShaDisplay { get { return shaDone ? (sha ?? "Unavailable (file can't be read)") : "Calculating…"; } }
 
         public bool IsOut { get { return Kind == "OUT"; } }
+        public string RuleTargetText { get { return (RuleTarget ?? Ip) + ":" + Port; } }
+        public string AlwaysHint { get { return "Always allow covers only " + RuleTargetText + ". Other servers still ask."; } }
         public string PidText { get { return "PID " + Pid; } }
         public string PathDisplay { get { return Path ?? "Location hidden. Restart ConnWatch as admin to see it."; } }
         public string HostDisplay { get { return Kind == "LISTEN" ? "Incoming connections" : (string.IsNullOrEmpty(Host) ? Ip : Host); } }
@@ -132,7 +136,7 @@ namespace ConnWatch
         public string FirstSeenText { get { return FirstSeen.ToString("HH:mm:ss") + "  (" + Pal.Ago(FirstSeen) + ")"; } }
         public string ScoreText { get { return "Risk score " + Score; } }
 
-        public string LevelLabel { get { return Blocked ? "Blocked" : Allowed ? "Trusted" : new[] { "Safe", "Low", "Review", "Suspicious" }[Level]; } }
+        public string LevelLabel { get { return Blocked ? "Blocked" : Allowed ? (Reasons.Count > 0 && Reasons[0].StartsWith("You always allow") ? "Allowed" : "Trusted") : new[] { "Safe", "Low", "Review", "Suspicious" }[Level]; } }
         public SolidColorBrush LevelFg { get { return Blocked ? Pal.Danger : new[] { Pal.Ok, Pal.Info, Pal.Warn, Pal.Danger }[Level]; } }
         public SolidColorBrush LevelBg { get { return Blocked ? Pal.DangerBg : new[] { Pal.OkBg, Pal.InfoBg, Pal.WarnBg, Pal.DangerBg }[Level]; } }
         public Visibility StripeVis { get { return Level >= 2 ? Visibility.Visible : Visibility.Hidden; } }
@@ -140,7 +144,7 @@ namespace ConnWatch
         {
             get
             {
-                if (Allowed) return "You marked this program as trusted.";
+                if (Allowed) return Reasons.Count > 0 ? Reasons[0] + "." : "You marked this program as trusted.";
                 switch (Level)
                 {
                     case 3: return "This looks suspicious. Check it before you trust it.";

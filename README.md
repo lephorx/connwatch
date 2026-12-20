@@ -8,6 +8,9 @@
 
 - **Live connections.** Every program talking to the internet, with its icon, publisher signature, destination hostname and a risk rating. Click one to see exactly why it was flagged.
 - **Permission popups.** When an app looks suspicious, ConnWatch cuts its internet (Windows Firewall + dropping its live connections) and shows a popup with the app, publisher, destination, file path and the reasons. You choose **Block**, **Allow once** or **Always allow**.
+  - **Always allow** covers only that program going to that exact server and port, such as `updater.exe → api.github.com:443`. If the same program later tries a different server or port, it is judged again and asks again. The server is matched by the hostname the program actually looked up (from the Windows DNS cache), or by its exact IP when no name is known. It is never matched by reverse DNS, which a server owner can set to anything.
+  - **Allow once** does the same until ConnWatch restarts. **Block** blocks the whole program.
+  - Rules are listed in Settings › *Allowed destinations*, where you can remove them. To trust a program everywhere, use **Trust app** on the connection instead.
 - **One-click block.** Every connection row has a block button; blocked apps are listed in Settings and can be unblocked (or undone straight away from the notification bar).
 - **Startup watch.** Run keys, startup folders, services, scheduled tasks, Winlogon and IFEO debugger hijacks are compared with a baseline; anything new or changed is flagged until you mark it reviewed.
 - **Alerts and notifications.** A history of everything flagged, plus Windows notifications from the tray.

@@ -558,9 +558,18 @@
               <Border Style="{StaticResource Card}" Margin="0,0,0,14">
                 <StackPanel>
                   <TextBlock Text="Trusted programs" Style="{StaticResource H2}"/>
-                  <TextBlock Text="Programs you marked as trusted never raise alerts." Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,12"/>
+                  <TextBlock Text="Programs you trust completely (any destination). Use “Trust app” on a connection; popups only allow one destination." Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,12"/>
                   <ItemsControl x:Name="AllowList" ItemTemplate="{StaticResource PathItem}"/>
                   <TextBlock x:Name="AllowEmpty" Text="None yet. Use “Trust app” on a connection." Foreground="{StaticResource FaintBrush}" FontSize="12"/>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                <StackPanel>
+                  <TextBlock Text="Allowed destinations" Style="{StaticResource H2}"/>
+                  <TextBlock Text="What you chose “Always allow” for. Each rule covers one program, one server and one port; anywhere else still asks." Style="{StaticResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,12"/>
+                  <ItemsControl x:Name="RuleList" ItemTemplate="{StaticResource PathItem}"/>
+                  <TextBlock x:Name="RuleEmpty" Text="None yet." Foreground="{StaticResource FaintBrush}" FontSize="12"/>
                 </StackPanel>
               </Border>
 

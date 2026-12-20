@@ -98,7 +98,8 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE733;" Style="{StaticResource BtnGlyph}"/><TextBlock Text="Block"/></StackPanel>
           </Button>
         </Grid>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+        <TextBlock Text="{Binding AlwaysHint}" Foreground="{StaticResource FaintBrush}" FontSize="11.5" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0">
           <Button x:Name="BtnPDetails" Style="{StaticResource BtnGhost}">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A7;" Style="{StaticResource BtnGlyph}"/><TextBlock Text="Open in ConnWatch"/></StackPanel>
           </Button>

@@ -36,7 +36,7 @@ namespace ConnWatch
 {
     public static class Program
     {
-        public const string Version = "1.1.1";
+        public const string Version = "1.1.2";
         public static Mutex Instance;
         public static string[] Args = new string[0];
 
@@ -110,6 +110,7 @@ namespace ConnWatch
         readonly ObservableCollection<string> watchItems = new ObservableCollection<string>();
         readonly ObservableCollection<string> allowItems = new ObservableCollection<string>();
         readonly ObservableCollection<string> blockItems = new ObservableCollection<string>();
+        readonly ObservableCollection<string> ruleItems = new ObservableCollection<string>();
         readonly List<double> samples = new List<double>();
         DateTime lastScan = DateTime.MinValue;
         int flaggedNow, reviewNow, pendingStartup, unread, totalOut, appsOut;
@@ -589,14 +590,20 @@ namespace ConnWatch
         ConnVM promptCurrent;
         Window promptWin;
 
+        static string PromptKey(ConnVM c) { return c.Path + "|" + (c.RuleTarget ?? c.Ip) + "|" + c.Port; }
+
         void CheckPrompts()
         {
             if (!settings.AskBeforeAllow) return;
             foreach (var c in conns.Where(c => c.Level == 3 && c.Kind == "OUT" && c.Path != null && !c.Allowed && !c.Blocked).ToList())
             {
-                if (sessionAllowed.Contains(c.Path) || !prompted.Add(c.Path)) continue;
+                // One prompt per program + destination + port: allowing GitHub doesn't allow anything else.
+                string key = PromptKey(c);
+                if (sessionAllowed.Contains(key) || !prompted.Add(key)) continue;
                 bool windowsTool = c.Path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase);
-                if (Engine.IsAdmin && windowsTool)
+                string st;
+                if (holdState.TryGetValue(c.Path, out st) && (st == "held" || st == "holding") && !windowsTool) { }   // already paused for an earlier prompt
+                else if (Engine.IsAdmin && windowsTool)
                 {
                     // Never firewall a whole Windows tool (e.g. every PowerShell on the PC) without asking:
                     // only cut this one process's connections while the user decides.
@@ -681,25 +688,40 @@ namespace ConnWatch
             promptCurrent = null;
             promptWin.Hide();
             string st; holdState.TryGetValue(c.Path, out st);
+            bool keepHold = false;
             switch (action)
             {
                 case "block":
                     if (st != "held") SetBlock(c.Path, c.Process, true, false, null);
+                    // The whole program is blocked now, so its other waiting prompts are answered too.
+                    var rest = promptQueue.Where(q => !string.Equals(q.Path, c.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+                    promptQueue.Clear(); foreach (var q in rest) promptQueue.Enqueue(q);
                     ShowSnack("Blocked " + c.Process + " from the internet", "\uE733", () => SetBlock(c.Path, c.Process, false, true, null));
                     if (tray != null && !win.IsVisible) tray.ShowBalloonTip(4000, "Blocked " + c.Process, "It can no longer reach the internet. Undo in ConnWatch › Settings.", WF.ToolTipIcon.Info);
                     break;
                 case "once":
                 case "always":
-                    sessionAllowed.Add(c.Path);
-                    if (action == "always" && !settings.AllowPaths.Contains(c.Path, StringComparer.OrdinalIgnoreCase)) { settings.AllowPaths.Add(c.Path); SaveSettings(); SyncLists(); }
-                    if (st == "held" || st == "holding" || IsBlockedPath(c.Path)) SetBlock(c.Path, c.Process, false, false, null);
-                    ShowSnack((action == "always" ? "Always allowing " : "Allowed ") + c.Process, "\uE73E", null);
+                {
+                    sessionAllowed.Add(PromptKey(c));
+                    string rule = Settings.MakeRule(c.Path, c.RuleTarget ?? c.Ip, c.Port);
+                    if (action == "always" && !settings.AllowRules.Contains(rule, StringComparer.OrdinalIgnoreCase))
+                    {
+                        settings.AllowRules.Add(rule); SaveSettings(); SyncLists();
+                    }
+                    // Keep the program paused if other destinations of it are still waiting for an answer.
+                    bool morePending = promptQueue.Any(q => string.Equals(q.Path, c.Path, StringComparison.OrdinalIgnoreCase));
+                    if (!morePending && (st == "held" || st == "holding" || IsBlockedPath(c.Path))) SetBlock(c.Path, c.Process, false, false, null);
+                    keepHold = morePending;
+                    if (morePending) ShowSnack("Allowed " + c.Process + " → " + c.RuleTargetText + ". Its other destinations are still waiting.", "\uE73E", null);
+                    else ShowSnack((action == "always" ? "Always allowing " : "Allowed ") + c.Process + " → " + c.RuleTargetText + " only", "\uE73E",
+                        action == "always" ? (Action)(() => { settings.AllowRules.Remove(rule); SaveSettings(); SyncLists(); wake.Set(); }) : null);
                     break;
+                }
                 default:   // later: leave it as it is (blocked if it was paused)
                     if (st == "held") ShowSnack(c.Process + " stays blocked until you unblock it", "\uE733", () => SetBlock(c.Path, c.Process, false, true, null));
                     break;
             }
-            holdState.Remove(c.Path);
+            if (!keepHold) holdState.Remove(c.Path);
             wake.Set();
             ShowNextPrompt();
         }
@@ -935,7 +957,21 @@ namespace ConnWatch
             F<ItemsControl>("WatchList").ItemsSource = watchItems;
             F<ItemsControl>("AllowList").ItemsSource = allowItems;
             F<ItemsControl>("BlockList").ItemsSource = blockItems;
+            F<ItemsControl>("RuleList").ItemsSource = ruleItems;
             SyncLists();
+            F<ItemsControl>("RuleList").AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, e) =>
+            {
+                var b = e.OriginalSource as Button; if (b == null) return;
+                var rule = b.DataContext as string;
+                settings.AllowRules.Remove(rule); SaveSettings(); SyncLists(); wake.Set();
+                // Forget earlier answers for this destination so it asks again next time.
+                string rp, rt; int rport;
+                if (Settings.ParseRule(rule, out rp, out rt, out rport))
+                {
+                    string k = rp + "|" + rt + "|" + rport;
+                    prompted.Remove(k); sessionAllowed.Remove(k);
+                }
+            }));
 
             F<ItemsControl>("WatchList").AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, e) =>
             {
@@ -980,6 +1016,8 @@ namespace ConnWatch
             Sync(watchItems, settings.WatchPaths);
             Sync(allowItems, settings.AllowPaths);
             Sync(blockItems, settings.BlockedPaths);
+            Sync(ruleItems, settings.AllowRules);
+            F<TextBlock>("RuleEmpty").Visibility = ruleItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             F<TextBlock>("AllowEmpty").Visibility = allowItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             F<TextBlock>("BlockEmpty").Visibility = blockItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
