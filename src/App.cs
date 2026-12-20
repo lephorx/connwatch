@@ -28,23 +28,43 @@ using SD = System.Drawing;
 [assembly: AssemblyTitle("ConnWatch")]
 [assembly: AssemblyProduct("ConnWatch")]
 [assembly: AssemblyDescription("Watches outgoing connections and startup items for signs of malware")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion(ConnWatch.Program.Version)]
+[assembly: AssemblyFileVersion(ConnWatch.Program.Version)]
+[assembly: AssemblyInformationalVersion(ConnWatch.Program.Version)]
 
 namespace ConnWatch
 {
     public static class Program
     {
+        public const string Version = "1.1.0";
         public static Mutex Instance;
+        public static string[] Args = new string[0];
+
+        public static void ReleaseInstance()
+        {
+            try { Instance.ReleaseMutex(); } catch { }
+            try { Instance.Dispose(); } catch { }
+        }
 
         [STAThread]
         public static void Main(string[] args)
         {
+            Args = args;
             bool created;
             string suffix = args.Contains("--dev") ? ".dev" : "";   // --dev: second instance for development
             Instance = new Mutex(true, @"Local\ConnWatch.Instance" + suffix, out created);
             var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ConnWatch.Show" + suffix);
-            if (!created) { showEvent.Set(); return; }
+            if (!created)
+            {
+                // right after an update the old process may still be shutting down; wait for it briefly
+                if (args.Contains("--updated"))
+                {
+                    try { created = Instance.WaitOne(TimeSpan.FromSeconds(10)); }
+                    catch (AbandonedMutexException) { created = true; }
+                }
+                if (!created) { showEvent.Set(); return; }
+            }
+            Updater.CleanupOld();
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 Store.Append("error.log", DateTime.Now.ToString("s") + " fatal: " + e.ExceptionObject, null);
@@ -107,6 +127,8 @@ namespace ConnWatch
             settings.Normalize();
             foreach (var a in Store.Load<List<AlertRecord>>("alerts.json", new List<AlertRecord>())) alerts.Add(new AlertVM(a));
 
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
+                Application.Current.Resources = (ResourceDictionary)XamlReader.Load(s);
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 win = (Window)XamlReader.Load(s);
             disp = win.Dispatcher;
@@ -120,6 +142,8 @@ namespace ConnWatch
             SetupSettings();
             SetupTray();
             SetupDialog();
+            SetupSnack();
+            SetupUpdates();
 
             F<Border>("AdminCard").Visibility = Engine.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
             F<Button>("BtnElevate").Click += (s, e) => Elevate();
@@ -214,8 +238,7 @@ namespace ConnWatch
         {
             try
             {
-                Program.Instance.ReleaseMutex();
-                Program.Instance.Dispose();
+                Program.ReleaseInstance();
                 Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location) { Verb = "runas", UseShellExecute = true });
                 Exit();
             }
@@ -352,6 +375,7 @@ namespace ConnWatch
             UpdateHero();
             UpdateStatus();
             UpdateConnEmpty();
+            CheckPrompts();
         }
 
         void ApplyPersist(PersistState st)
@@ -414,7 +438,14 @@ namespace ConnWatch
             F<Button>("BtnFolder").Click += (s, e) => { var c = Selected(); if (c != null) OpenFolder(c.Path); };
             F<Button>("BtnVt").Click += (s, e) => { var c = Selected(); if (c != null) VirusTotal(c); };
             F<Button>("BtnTrust").Click += (s, e) => ToggleTrust(Selected());
-            F<Button>("BtnBlock").Click += (s, e) => BlockApp(Selected());
+            F<Button>("BtnBlock").Click += (s, e) => QuickBlock(Selected());
+            list.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, e) =>
+            {
+                var b = e.OriginalSource as Button;
+                if (b == null || (b.CommandParameter as string) != "block") return;
+                QuickBlock(b.DataContext as ConnVM);
+                e.Handled = true;
+            }));
             F<Button>("BtnKill").Click += (s, e) => KillApp(Selected());
         }
 
@@ -505,25 +536,269 @@ namespace ConnWatch
                 });
         }
 
-        void BlockApp(ConnVM c)
+        // ============================================================ one-click block
+        bool IsBlockedPath(string path) { return path != null && settings.BlockedPaths.Contains(path, StringComparer.OrdinalIgnoreCase); }
+
+        void MarkBlocked(string path, bool blocked)
+        {
+            if (blocked) { if (!IsBlockedPath(path)) settings.BlockedPaths.Add(path); }
+            else settings.BlockedPaths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+            SaveSettings(); SyncLists();
+            foreach (var c in conns) if (string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase)) c.SetBlocked(blocked);
+        }
+
+        /// <summary>Blocks (or unblocks) a program in Windows Firewall and cuts its live connections. No confirmation, with Undo.</summary>
+        void SetBlock(string path, string name, bool block, bool showSnack, Action<bool> done)
+        {
+            if (path == null) return;
+            MarkBlocked(path, block);
+            var pids = conns.Where(c => string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase)).Select(c => c.Pid).Distinct().ToList();
+            Task.Run(() =>
+            {
+                bool ok = block ? Engine.Block(path) : Engine.Unblock(path);
+                if (ok && block && Engine.IsAdmin) foreach (var pid in pids) Native.KillConnections(pid);
+                return ok;
+            }).ContinueWith(t => disp.BeginInvoke(new Action(() =>
+            {
+                if (!t.Result)
+                {
+                    MarkBlocked(path, !block);
+                    ShowSnack("Couldn't " + (block ? "block " : "unblock ") + name + ". The admin prompt was cancelled.", "\uE7BA", null);
+                }
+                else if (showSnack)
+                    ShowSnack(block ? "Blocked " + name + " from the internet" : "Unblocked " + name, block ? "\uE733" : "\uE785",
+                        () => SetBlock(path, name, !block, true, null));
+                wake.Set();
+                if (done != null) done(t.Result);
+            })));
+        }
+
+        void QuickBlock(ConnVM c)
         {
             if (c == null || c.Path == null) return;
-            Confirm("Block " + c.Process + " from the internet?",
-                "Adds Windows Firewall rules that block all network traffic for:\n" + c.Path +
-                "\n\nWindows will ask for admin permission. You can undo this in Settings › Blocked programs.", "Block", true, () =>
+            SetBlock(c.Path, c.Process, !IsBlockedPath(c.Path), true, null);
+        }
+
+        // ============================================================ permission prompts
+        readonly Queue<ConnVM> promptQueue = new Queue<ConnVM>();
+        readonly HashSet<string> prompted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> sessionAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> holdState = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        ConnVM promptCurrent;
+        Window promptWin;
+
+        void CheckPrompts()
+        {
+            if (!settings.AskBeforeAllow) return;
+            foreach (var c in conns.Where(c => c.Level == 3 && c.Kind == "OUT" && c.Path != null && !c.Allowed && !c.Blocked).ToList())
+            {
+                if (sessionAllowed.Contains(c.Path) || !prompted.Add(c.Path)) continue;
+                if (Engine.IsAdmin)
                 {
+                    holdState[c.Path] = "holding";
                     var path = c.Path;
-                    Task.Run(() => Engine.Block(path)).ContinueWith(t => disp.BeginInvoke(new Action(() =>
-                    {
-                        if (t.Result)
-                        {
-                            if (!settings.BlockedPaths.Contains(path, StringComparer.OrdinalIgnoreCase)) settings.BlockedPaths.Add(path);
-                            SaveSettings(); SyncLists();
-                            ShowMessage("Blocked", c.Process + " can no longer reach the internet. Existing connections drop within a few seconds.");
-                        }
-                        else ShowMessage("Not blocked", "The firewall rule couldn't be added. The admin prompt may have been cancelled.");
-                    })));
-                });
+                    SetBlock(path, c.Process, true, false, ok => { holdState[path] = ok ? "held" : "failed"; UpdatePromptHold(); });
+                }
+                else holdState[c.Path] = "noadmin";
+                promptQueue.Enqueue(c);
+            }
+            ShowNextPrompt();
+        }
+
+        void ShowNextPrompt()
+        {
+            if (promptCurrent == null && promptQueue.Count > 0)
+            {
+                promptCurrent = promptQueue.Dequeue();
+                if (promptWin == null) CreatePromptWin();
+                promptWin.DataContext = promptCurrent;
+                UpdatePromptHold();
+                promptWin.Show();
+                promptWin.UpdateLayout();
+                var wa = SystemParameters.WorkArea;
+                promptWin.Left = wa.Right - promptWin.ActualWidth;
+                promptWin.Top = wa.Bottom - promptWin.ActualHeight;
+                promptWin.Activate();
+                System.Media.SystemSounds.Exclamation.Play();
+            }
+            if (promptWin != null)
+                ((TextBlock)promptWin.FindName("PQueue")).Text = promptQueue.Count > 0 ? "+" + promptQueue.Count + " more waiting" : "";
+        }
+
+        void CreatePromptWin()
+        {
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Prompt.xaml"))
+                promptWin = (Window)XamlReader.Load(s);
+            promptWin.Icon = win.Icon;
+            Func<string, Button> B = n => (Button)promptWin.FindName(n);
+            ((FrameworkElement)promptWin.FindName("DragArea")).MouseLeftButtonDown += (s, e) => { try { promptWin.DragMove(); } catch { } };
+            B("BtnPBlock").Click += (s, e) => Decide("block");
+            B("BtnPOnce").Click += (s, e) => Decide("once");
+            B("BtnPAlways").Click += (s, e) => Decide("always");
+            B("BtnPClose").Click += (s, e) => Decide("later");
+            B("BtnPDetails").Click += (s, e) =>
+            {
+                var c = promptCurrent;
+                ShowWindow(); ShowPage("Connections");
+                if (c != null && conns.Contains(c)) F<ListBox>("ConnList").SelectedItem = c;
+            };
+            B("BtnPVt").Click += (s, e) => { if (promptCurrent != null) VirusTotal(promptCurrent); };
+            promptWin.Closing += (s, e) => { if (!reallyExit) { e.Cancel = true; Decide("later"); } };
+        }
+
+        void UpdatePromptHold()
+        {
+            if (promptWin == null || promptCurrent == null) return;
+            string st; holdState.TryGetValue(promptCurrent.Path, out st);
+            string text, glyph; SolidColorBrush fg, bg;
+            switch (st)
+            {
+                case "held": text = "Paused. ConnWatch has cut this app off the internet until you decide."; glyph = "\uE769"; fg = Pal.Ok; bg = Pal.OkBg; break;
+                case "holding": text = "Pausing this app's internet access…"; glyph = "\uE895"; fg = Pal.Info; bg = Pal.InfoBg; break;
+                case "failed": text = "Couldn't pause it automatically. Press Block to cut it off."; glyph = "\uE7BA"; fg = Pal.Warn; bg = Pal.WarnBg; break;
+                default: text = "Still connected. Run ConnWatch as admin to pause apps automatically. Press Block to cut it off now."; glyph = "\uE7BA"; fg = Pal.Warn; bg = Pal.WarnBg; break;
+            }
+            ((TextBlock)promptWin.FindName("PHoldText")).Text = text;
+            ((TextBlock)promptWin.FindName("PHoldText")).Foreground = fg;
+            ((TextBlock)promptWin.FindName("PHoldGlyph")).Text = glyph;
+            ((TextBlock)promptWin.FindName("PHoldGlyph")).Foreground = fg;
+            ((Border)promptWin.FindName("PHoldBox")).Background = bg;
+        }
+
+        void Decide(string action)
+        {
+            var c = promptCurrent;
+            if (c == null) return;
+            promptCurrent = null;
+            promptWin.Hide();
+            string st; holdState.TryGetValue(c.Path, out st);
+            switch (action)
+            {
+                case "block":
+                    if (st != "held") SetBlock(c.Path, c.Process, true, false, null);
+                    ShowSnack("Blocked " + c.Process + " from the internet", "\uE733", () => SetBlock(c.Path, c.Process, false, true, null));
+                    if (tray != null && !win.IsVisible) tray.ShowBalloonTip(4000, "Blocked " + c.Process, "It can no longer reach the internet. Undo in ConnWatch › Settings.", WF.ToolTipIcon.Info);
+                    break;
+                case "once":
+                case "always":
+                    sessionAllowed.Add(c.Path);
+                    if (action == "always" && !settings.AllowPaths.Contains(c.Path, StringComparer.OrdinalIgnoreCase)) { settings.AllowPaths.Add(c.Path); SaveSettings(); SyncLists(); }
+                    if (st == "held" || st == "holding" || IsBlockedPath(c.Path)) SetBlock(c.Path, c.Process, false, false, null);
+                    ShowSnack((action == "always" ? "Always allowing " : "Allowed ") + c.Process, "\uE73E", null);
+                    break;
+                default:   // later: leave it as it is (blocked if it was paused)
+                    if (st == "held") ShowSnack(c.Process + " stays blocked until you unblock it", "\uE733", () => SetBlock(c.Path, c.Process, false, true, null));
+                    break;
+            }
+            holdState.Remove(c.Path);
+            wake.Set();
+            ShowNextPrompt();
+        }
+
+        // ============================================================ snackbar
+        DispatcherTimer snackTimer;
+        Action snackUndo;
+
+        void SetupSnack()
+        {
+            snackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
+            snackTimer.Tick += (s, e) => { snackTimer.Stop(); F<Border>("Snack").Visibility = Visibility.Collapsed; };
+            F<Button>("SnackUndo").Click += (s, e) =>
+            {
+                snackTimer.Stop(); F<Border>("Snack").Visibility = Visibility.Collapsed;
+                var u = snackUndo; snackUndo = null; if (u != null) u();
+            };
+        }
+
+        void ShowSnack(string text, string glyph, Action undo)
+        {
+            snackUndo = undo;
+            F<TextBlock>("SnackText").Text = text;
+            F<TextBlock>("SnackGlyph").Text = glyph;
+            F<Button>("SnackUndo").Visibility = undo != null ? Visibility.Visible : Visibility.Collapsed;
+            var sn = F<Border>("Snack");
+            sn.Visibility = Visibility.Visible;
+            sn.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+            snackTimer.Stop(); snackTimer.Start();
+        }
+
+        // ============================================================ updates
+        UpdateInfo pendingUpdate;
+        DateTime lastUpdateCheck = DateTime.MinValue;
+        bool updating;
+
+        void SetupUpdates()
+        {
+            var auto = F<CheckBox>("AutoUpdateToggle");
+            auto.IsChecked = settings.AutoUpdate;
+            auto.Checked += (s, e) => { settings.AutoUpdate = true; SaveSettings(); if (pendingUpdate != null) InstallUpdate(); };
+            auto.Unchecked += (s, e) => { settings.AutoUpdate = false; SaveSettings(); };
+            F<Button>("BtnCheckUpdates").Click += (s, e) => CheckUpdates(true);
+            F<Button>("BtnUpdateNow").Click += (s, e) => InstallUpdate();
+            SetUpdateStatus("You're on version " + Program.Version + ".");
+
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            timer.Tick += (s, e) => { timer.Interval = TimeSpan.FromHours(6); CheckUpdates(false); };
+            timer.Start();
+
+            if (Program.Args.Contains("--updated") && tray != null)
+                tray.ShowBalloonTip(5000, "ConnWatch updated", "Now running version " + Program.Version + ".", WF.ToolTipIcon.Info);
+        }
+
+        void SetUpdateStatus(string text) { F<TextBlock>("UpdateStatus").Text = text; }
+
+        void CheckUpdates(bool manual)
+        {
+            if (updating) return;
+            F<TextBlock>("BtnCheckUpdatesText").Text = "Checking…";
+            Task.Run(() => Updater.Check()).ContinueWith(t => disp.BeginInvoke(new Action(() =>
+            {
+                F<TextBlock>("BtnCheckUpdatesText").Text = "Check for updates";
+                lastUpdateCheck = DateTime.Now;
+                if (t.IsFaulted)
+                {
+                    SetUpdateStatus("Version " + Program.Version + ". Couldn't reach GitHub to check for updates (" + t.Exception.GetBaseException().Message + ").");
+                    return;
+                }
+                var info = t.Result;
+                if (!Updater.IsNewer(info))
+                {
+                    SetUpdateStatus("Version " + Program.Version + ". You're up to date (checked " + DateTime.Now.ToString("HH:mm") + ").");
+                    if (manual) ShowSnack("ConnWatch is up to date", "\uE73E", null);
+                    return;
+                }
+                pendingUpdate = info;
+                SetUpdateStatus("Version " + info.Version.ToString(3) + " is available. You have " + Program.Version + ".");
+                F<TextBlock>("UpdateCardTitle").Text = "Update available";
+                F<TextBlock>("UpdateCardText").Text = "Version " + info.Version.ToString(3) + " is ready to install.";
+                F<Border>("UpdateCard").Visibility = Visibility.Visible;
+                if (settings.AutoUpdate) InstallUpdate();
+            })));
+        }
+
+        void InstallUpdate()
+        {
+            var info = pendingUpdate;
+            if (info == null || updating) return;
+            updating = true;
+            F<TextBlock>("BtnUpdateNowText").Text = "Installing…";
+            F<Button>("BtnUpdateNow").IsEnabled = false;
+            SetUpdateStatus("Downloading version " + info.Version.ToString(3) + "…");
+            Task.Run(() => Updater.Install(info)).ContinueWith(t => disp.BeginInvoke(new Action(() =>
+            {
+                if (t.IsFaulted)
+                {
+                    updating = false;
+                    F<TextBlock>("BtnUpdateNowText").Text = "Try again";
+                    F<Button>("BtnUpdateNow").IsEnabled = true;
+                    SetUpdateStatus("Update failed: " + t.Exception.GetBaseException().Message);
+                    return;
+                }
+                Program.ReleaseInstance();
+                var args = "--updated" + (win.IsVisible ? "" : " --tray");
+                Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, args) { UseShellExecute = false });
+                Exit();
+            })));
         }
 
         void KillApp(ConnVM c)
@@ -580,7 +855,8 @@ namespace ConnWatch
             RefreshAlertsUi();
             Store.Append("alerts.log", "[" + DateTime.Now.ToString("s") + "] " + rec.Title + "\r\n    " + (rec.Reasons ?? "").Replace("\n", "\r\n    ") +
                 "\r\n    " + (rec.Detail ?? "").Replace("\n", "\r\n    ") + (rec.Sha256 != null ? "\r\n    SHA256 " + rec.Sha256 : ""), null);
-            if (settings.Notify && tray != null)
+            bool promptShown = settings.AskBeforeAllow && rec.Kind == "connection";   // the permission popup is the notification
+            if (settings.Notify && tray != null && !promptShown)
             {
                 var t = notifyTitle.Length > 60 ? notifyTitle.Substring(0, 60) + "…" : notifyTitle;
                 var x = notifyText.Length > 200 ? notifyText.Substring(0, 200) + "…" : notifyText;
@@ -641,6 +917,8 @@ namespace ConnWatch
             th.ValueChanged += (s, e) => { settings.AlertScore = (int)th.Value; F<TextBlock>("ThresholdText").Text = settings.AlertScore.ToString(); SaveSettings(); };
 
             Bind("NotifyToggle", settings.Notify, v => settings.Notify = v);
+            Bind("AskToggle", settings.AskBeforeAllow, v => { settings.AskBeforeAllow = v; if (v) CheckPrompts(); });
+            F<Border>("AskAdminNote").Visibility = Engine.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
             Bind("TrayToggle", settings.MinimizeToTray, v => settings.MinimizeToTray = v);
             Bind("AutostartToggle", settings.StartWithWindows, v => { settings.StartWithWindows = v; ApplyAutostart(); });
             ApplyAutostart();
@@ -664,12 +942,7 @@ namespace ConnWatch
             {
                 var b = e.OriginalSource as Button; if (b == null) return;
                 var path = b.DataContext as string;
-                Confirm("Unblock " + System.IO.Path.GetFileName(path) + "?", "Removes the firewall rules so this program can use the internet again.", "Unblock", false, () =>
-                    Task.Run(() => Engine.Unblock(path)).ContinueWith(t => disp.BeginInvoke(new Action(() =>
-                    {
-                        if (t.Result) { settings.BlockedPaths.Remove(path); SaveSettings(); SyncLists(); }
-                        else ShowMessage("Not unblocked", "The firewall rule couldn't be removed. The admin prompt may have been cancelled.");
-                    }))));
+                SetBlock(path, System.IO.Path.GetFileName(path), false, true, null);
             }));
 
             F<Button>("BtnAddWatch").Click += (s, e) =>
@@ -682,7 +955,7 @@ namespace ConnWatch
                     }
                 }
             };
-            F<TextBlock>("AboutText").Text = "ConnWatch 1.0  ·  " + (Engine.IsAdmin ? "running as administrator" : "running without admin rights") + "  ·  data in " + Store.Dir;
+            F<TextBlock>("AboutText").Text = "ConnWatch " + Program.Version + "  ·  " + (Engine.IsAdmin ? "running as administrator" : "running without admin rights") + "  ·  data in " + Store.Dir;
         }
 
         void Bind(string name, bool initial, Action<bool> set)

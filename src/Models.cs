@@ -86,7 +86,15 @@ namespace ConnWatch
         public string Signer { get; private set; }
         public bool Watched { get; private set; }
         public bool Allowed { get; private set; }
+        public bool Blocked { get; private set; }
         public ImageSource Icon { get; private set; }
+
+        public void SetBlocked(bool b) { Blocked = b; Raise(null); }
+        public string BlockGlyph { get { return Blocked ? "\uE785" : "\uE733"; } }
+        public string BlockTip { get { return Blocked ? "Unblock " + Process : "Block " + Process + " from the internet"; } }
+        public SolidColorBrush BlockFg { get { return Blocked ? Pal.Danger : Pal.Muted; } }
+        public Visibility BlockVis { get { return Path != null ? Visibility.Visible : Visibility.Hidden; } }
+        public string BlockButtonText { get { return Blocked ? "Unblock" : "Block internet"; } }
         string sha; bool shaDone;
 
         public ConnVM(string key) { Key = key; FirstSeen = DateTime.Now; Reasons = new List<string>(); }
@@ -98,7 +106,7 @@ namespace ConnWatch
             if (Path != s.Proc.Path) { Path = s.Proc.Path; Icon = IconCache.Get(Path); }
             if (s.Host != null) Host = s.Host;
             CmdLine = s.Proc.CmdLine;
-            Score = s.V.Score; Reasons = s.V.Reasons; Watched = s.V.Watched; Allowed = s.V.Allowed;
+            Score = s.V.Score; Reasons = s.V.Reasons; Watched = s.V.Watched; Allowed = s.V.Allowed; Blocked = s.V.Blocked;
             SigStatus = s.V.Sig != null ? s.V.Sig.Status : null;
             Signer = s.V.Sig != null ? s.V.Sig.Signer : null;
             Level = Allowed ? 0 : Score >= threshold ? 3 : Score >= 3 ? 2 : Score >= 1 ? 1 : 0;
@@ -124,9 +132,9 @@ namespace ConnWatch
         public string FirstSeenText { get { return FirstSeen.ToString("HH:mm:ss") + "  (" + Pal.Ago(FirstSeen) + ")"; } }
         public string ScoreText { get { return "Risk score " + Score; } }
 
-        public string LevelLabel { get { return Allowed ? "Trusted" : new[] { "Safe", "Low", "Review", "Suspicious" }[Level]; } }
-        public SolidColorBrush LevelFg { get { return new[] { Pal.Ok, Pal.Info, Pal.Warn, Pal.Danger }[Level]; } }
-        public SolidColorBrush LevelBg { get { return new[] { Pal.OkBg, Pal.InfoBg, Pal.WarnBg, Pal.DangerBg }[Level]; } }
+        public string LevelLabel { get { return Blocked ? "Blocked" : Allowed ? "Trusted" : new[] { "Safe", "Low", "Review", "Suspicious" }[Level]; } }
+        public SolidColorBrush LevelFg { get { return Blocked ? Pal.Danger : new[] { Pal.Ok, Pal.Info, Pal.Warn, Pal.Danger }[Level]; } }
+        public SolidColorBrush LevelBg { get { return Blocked ? Pal.DangerBg : new[] { Pal.OkBg, Pal.InfoBg, Pal.WarnBg, Pal.DangerBg }[Level]; } }
         public Visibility StripeVis { get { return Level >= 2 ? Visibility.Visible : Visibility.Hidden; } }
         public string Verdict
         {

@@ -15,6 +15,8 @@ namespace ConnWatch
         public string RemoteIp;
         public int RemotePort;
         public int Pid;
+        public bool V4;
+        public int RawLocalAddr, RawLocalPort, RawRemoteAddr, RawRemotePort;
     }
 
     public static class Native
@@ -71,6 +73,9 @@ namespace ConnWatch
                             e.RemoteIp = V4(Marshal.ReadInt32(row, 12));
                             e.RemotePort = Port(Marshal.ReadInt32(row, 16));
                             e.Pid = Marshal.ReadInt32(row, 20);
+                            e.V4 = true;
+                            e.RawLocalAddr = Marshal.ReadInt32(row, 4); e.RawLocalPort = Marshal.ReadInt32(row, 8);
+                            e.RawRemoteAddr = Marshal.ReadInt32(row, 12); e.RawRemotePort = Marshal.ReadInt32(row, 16);
                         }
                         else
                         {
@@ -87,6 +92,25 @@ namespace ConnWatch
                 }
                 finally { Marshal.FreeHGlobal(buf); }
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MIB_TCPROW { public int State, LocalAddr, LocalPort, RemoteAddr, RemotePort; }
+
+        [DllImport("iphlpapi.dll")]
+        static extern int SetTcpEntry(ref MIB_TCPROW row);
+
+        /// <summary>Drops a process's live IPv4 TCP connections (needs admin). Returns how many were cut.</summary>
+        public static int KillConnections(int pid)
+        {
+            int n = 0;
+            foreach (var e in GetTcpTable())
+            {
+                if (e.Pid != pid || !e.V4 || (e.State != Established && e.State != SynSent)) continue;
+                var row = new MIB_TCPROW { State = 12, LocalAddr = e.RawLocalAddr, LocalPort = e.RawLocalPort, RemoteAddr = e.RawRemoteAddr, RemotePort = e.RawRemotePort };
+                if (SetTcpEntry(ref row) == 0) n++;
+            }
+            return n;
         }
 
         static int Port(int v) { return ((v & 0xFF) << 8) | ((v >> 8) & 0xFF); }

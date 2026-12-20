@@ -30,10 +30,12 @@ namespace ConnWatch
         public bool ShowSystemStartup { get; set; }
         public List<string> AllowPaths { get; set; }
         public List<string> BlockedPaths { get; set; }
+        public bool AskBeforeAllow { get; set; }
+        public bool AutoUpdate { get; set; }
 
         public Settings()
         {
-            Interval = 5; AlertScore = 5; Notify = true; MinimizeToTray = true;
+            Interval = 5; AlertScore = 5; Notify = true; MinimizeToTray = true; AskBeforeAllow = true; AutoUpdate = true;
             WatchPaths = new List<string> { @"C:\Games" };
             AllowPaths = new List<string>(); BlockedPaths = new List<string>();
         }
@@ -115,6 +117,7 @@ namespace ConnWatch
         public SigInfo Sig;
         public bool Watched;
         public bool Allowed;
+        public bool Blocked;
         public void Add(int pts, string why) { Score += pts; Reasons.Add(why); }
     }
 
@@ -371,6 +374,13 @@ namespace ConnWatch
             return groups.Values.ToList();
         }
 
+        // settings lists are edited on the UI thread; read a copy here
+        static string[] Snap(List<string> l)
+        {
+            for (int i = 0; i < 3; i++) { try { return l.ToArray(); } catch { } }
+            return new string[0];
+        }
+
         static string Csv(string s)
         {
             if (s == null) return "";
@@ -385,11 +395,14 @@ namespace ConnWatch
             SigInfo sig = null;
             if (path != null) sigs.TryGetValue(path, out sig);
             v.Sig = sig;
+            if (path != null)
+                foreach (var b in Snap(Settings.BlockedPaths))
+                    if (string.Equals(b, path, StringComparison.OrdinalIgnoreCase)) v.Blocked = true;
 
-            foreach (var a in Settings.AllowPaths)
+            foreach (var a in Snap(Settings.AllowPaths))
                 if (Wildcard(path, a)) { v.Allowed = true; v.Reasons.Add("You marked this program as trusted"); return v; }
 
-            foreach (var w in Settings.WatchPaths)
+            foreach (var w in Snap(Settings.WatchPaths))
                 if (path != null && w.Length > 0 && path.StartsWith(w.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) v.Watched = true;
             if (v.Watched) v.Add(2, "Runs from a folder you are watching");
 

@@ -22,6 +22,8 @@ $cscArgs = @('/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', '/no
     "/win32icon:$root\assets\icon.ico",
     "/win32manifest:$root\src\app.manifest",
     "/resource:$root\src\MainWindow.xaml,MainWindow.xaml",
+    "/resource:$root\src\Theme.xaml,Theme.xaml",
+    "/resource:$root\src\Prompt.xaml,Prompt.xaml",
     "/resource:$root\src\scripts.ps1,scripts.ps1",
     "/resource:$root\assets\icon.ico,icon.ico") + $refs + (Get-ChildItem "$root\src\*.cs" | ForEach-Object FullName)
 
